@@ -4,7 +4,7 @@
 // ============================================
 import { FLAG_SCOPE, getElement, logError, LOG_PREFIX } from "./shared.js";
 import { install as installCyberskull } from "./cyberskull.js";
-import { install as installRounds, FLAG, parseCount } from "./bulletspershot.js";
+import { install as installRounds, collectExistingItems, FLAG, parseCount } from "./bulletspershot.js";
 
 const SYS = "cyberpunk-red-core";
 
@@ -69,11 +69,18 @@ async function setup() {
   if (globalThis._sanctumHeadshotRoundsInstalled) return;
   const route = (p) => foundry.utils.getRoute(`systems/${SYS}/modules/${p}`);
   try {
-    const [{ default: CPRActor }, { default: CPRChat }, { default: CPRItem }] = await Promise.all([
+    // Each import is independent: one failing must not switch off the other feature.
+    const [actorMod, chatMod, itemMod] = await Promise.allSettled([
       import(route("actor/cpr-actor.js")),
       import(route("chat/cpr-chat.js")),
       import(route("item/cpr-item.js")),
     ]);
+    const CPRActor = actorMod.value?.default;
+    const CPRChat = chatMod.value?.default;
+    const CPRItem = itemMod.value?.default;
+    for (const [name, r] of [["cpr-actor.js", actorMod], ["cpr-chat.js", chatMod], ["cpr-item.js", itemMod]]) {
+      if (r.status === "rejected") console.warn(`${LOG_PREFIX} could not import CPR ${name}`, r.reason);
+    }
 
     if (typeof CPRActor?.prototype?._applyDamage === "function" && typeof CPRChat?.RenderDamageApplicationCard === "function") {
       installCyberskull({
@@ -91,16 +98,18 @@ async function setup() {
       console.error(`${LOG_PREFIX} CPR ${game.system.version} lacks _applyDamage / RenderDamageApplicationCard; Cyberskull is off.`);
     }
 
-    if (typeof CPRItem?.prototype?.loadMixins === "function") {
-      const items = [
-        ...game.items.contents,
-        ...game.actors.contents.flatMap((a) => Array.from(a.items)),
-        ...Object.values(game.actors.tokens ?? {}).flatMap((a) => Array.from(a.items)),
-      ];
-      installRounds({ itemProto: CPRItem.prototype, existingItems: items });
-      console.log(`${LOG_PREFIX} Rounds per shot active (CPR ${game.system.version})`);
-    } else {
-      console.error(`${LOG_PREFIX} CPR ${game.system.version} lacks CPRItem.loadMixins; rounds per shot is off.`);
+    // Rounds per shot is installed on its own so a problem here can never block, or be blocked by, Cyberskull.
+    try {
+      const handle = installRounds({
+        // Patch what live items really use: the owner of loadMixins found on every existing item, plus the class
+        // we imported and CONFIG.Item.documentClass (items created later).
+        itemProto: CPRItem?.prototype,
+        itemProtos: [CONFIG.Item?.documentClass?.prototype],
+        existingItems: collectExistingItems(game),
+      });
+      console.log(`${LOG_PREFIX} Rounds per shot active (CPR ${game.system.version}, ${handle.protos.length} item prototype(s) patched)`);
+    } catch (err) {
+      logError("Rounds per shot setup (rounds per shot is off)", err, true);
     }
     globalThis._sanctumHeadshotRoundsInstalled = true;
   } catch (err) {

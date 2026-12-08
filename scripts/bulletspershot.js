@@ -68,24 +68,68 @@ function patchItem(item, log) {
 }
 
 /**
- * @param {object} deps
- * @param {object} deps.itemProto  CPRItem.prototype (has loadMixins)
- * @param {Iterable} [deps.existingItems] every item already prepared (world items + actor items)
+ * Every item that exists right now: world items, every actor's items and every token (synthetic) actor's items.
+ * `game.actors.tokens` can hold null / items-less entries, so every level is guarded.
  */
-export function install({ itemProto, existingItems = [], log = console }) {
-  const origLoad = itemProto.loadMixins;
-  if (typeof origLoad !== "function") throw new Error("CPRItem.loadMixins not found");
-  if (!origLoad[WRAP_MARK]) {
-    const wrappedLoad = function sanctumLoadMixins(...args) {
-      const result = origLoad.apply(this, args);
-      try { patchItem(this, log); } catch (e) { log.warn?.("Sanctum Rounds Per Shot | patch failed", e); }
-      return result;
-    };
-    Object.defineProperty(wrappedLoad, WRAP_MARK, { value: true });
-    itemProto.loadMixins = wrappedLoad;
-  }
-  for (const item of existingItems) patchItem(item, log);
-  return {
-    uninstall() { if (itemProto.loadMixins[WRAP_MARK]) itemProto.loadMixins = origLoad; },
+export function collectExistingItems(gameLike) {
+  const out = [];
+  const addActor = (a) => {
+    if (!a?.items) return;
+    try { for (const i of a.items) if (i) out.push(i); } catch (e) { /* skip a broken actor */ }
   };
+  try { for (const i of gameLike?.items?.contents ?? gameLike?.items ?? []) if (i) out.push(i); } catch (e) { /* ignore */ }
+  try { for (const a of gameLike?.actors?.contents ?? gameLike?.actors ?? []) addActor(a); } catch (e) { /* ignore */ }
+  try { for (const a of Object.values(gameLike?.actors?.tokens ?? {})) addActor(a); } catch (e) { /* ignore */ }
+  return out;
+}
+
+/**
+ * The prototype objects that actually own `loadMixins` for live items: for each real item, walk its prototype chain
+ * to the first object with its own loadMixins. These are the objects that must be patched, whatever class copy or
+ * proxy the system used to build them. `fallbackProtos` (the imported class, CONFIG.Item.documentClass.prototype)
+ * are added too, so items created later through them are covered.
+ */
+export function findLoadMixinsOwners(items, fallbackProtos = []) {
+  const owners = new Set();
+  for (const item of items) {
+    for (let p = item && typeof item === "object" ? Object.getPrototypeOf(item) : null; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+      if (Object.prototype.hasOwnProperty.call(p, "loadMixins")) { owners.add(p); break; }
+    }
+  }
+  for (const p of fallbackProtos) if (p && typeof p.loadMixins === "function") {
+    for (let q = p; q && q !== Object.prototype; q = Object.getPrototypeOf(q)) {
+      if (Object.prototype.hasOwnProperty.call(q, "loadMixins")) { owners.add(q); break; }
+    }
+  }
+  return [...owners];
+}
+
+function wrapLoadMixins(proto, log) {
+  const origLoad = proto.loadMixins;
+  if (typeof origLoad !== "function" || origLoad[WRAP_MARK]) return null;
+  const wrappedLoad = function sanctumLoadMixins(...args) {
+    const result = origLoad.apply(this, args);
+    try { patchItem(this, log); } catch (e) { log.warn?.("Sanctum Rounds Per Shot | patch failed", e); }
+    return result;
+  };
+  Object.defineProperty(wrappedLoad, WRAP_MARK, { value: true });
+  proto.loadMixins = wrappedLoad;
+  return () => { if (proto.loadMixins === wrappedLoad) proto.loadMixins = origLoad; };
+}
+
+/**
+ * @param {object} deps
+ * @param {object} [deps.itemProto]   a prototype with loadMixins (CPRItem.prototype or a test class)
+ * @param {object[]} [deps.itemProtos] more prototypes to patch (e.g. CONFIG.Item.documentClass.prototype)
+ * @param {Iterable} [deps.existingItems] every item already prepared (see collectExistingItems)
+ */
+export function install({ itemProto, itemProtos = [], existingItems = [], log = console }) {
+  const items = Array.from(existingItems).filter(Boolean);
+  const protos = findLoadMixinsOwners(items, [itemProto, ...itemProtos]);
+  if (!protos.length) throw new Error("CPRItem.loadMixins not found");
+  const undo = protos.map((p) => wrapLoadMixins(p, log)).filter(Boolean);
+  for (const item of items) {
+    try { patchItem(item, log); } catch (e) { log.warn?.("Sanctum Rounds Per Shot | could not wrap an existing item", e); }
+  }
+  return { protos, uninstall() { undo.forEach((u) => u()); } };
 }
