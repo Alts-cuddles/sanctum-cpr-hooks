@@ -27,45 +27,43 @@ export function parseCount(value) {
   return Number.isFinite(n) && n >= 1 ? n : null;
 }
 
-/** "autofire" | "suppressive" | "single" from the roll's class chain (works with CPR's real classes and test stubs). */
-export function rollKind(cprRoll) {
-  const names = [];
-  for (let p = cprRoll ? Object.getPrototypeOf(cprRoll) : null; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-    if (p.constructor?.name) names.push(p.constructor.name);
-  }
-  if (names.includes("CPRSuppressiveFireRoll")) return "suppressive";
-  if (names.includes("CPRAutofireRoll")) return "autofire";
-  return "single";
+/**
+ * Rounds to spend, decided from the number CPR's own bulletConsumption returned for this roll
+ * (10 = autofire / suppressive, 1 = everything else). No roll class names are used, so it does not
+ * matter if the roll classes are renamed, minified or come from another copy of the module.
+ * Anything else (another module changed the amount) is returned unchanged.
+ */
+export function roundsFor(item, base) {
+  if ((base !== 1 && base !== 10) || !item?.getFlag) return base;
+  const read = (key) => parseCount(item.getFlag(FLAG_SCOPE, key));
+  if (base === 10) return read(FLAG.autofire) ?? base;
+  const charged = !!item.getFlag(FLAG_SCOPE, "isTechWeapon") && !!item.getFlag(FLAG_SCOPE, "isCharged");
+  return (charged ? read(FLAG.charged) : null) ?? read(FLAG.single) ?? base;
 }
 
-/** Rounds to spend for this roll, or null to let CPR decide. */
-export function bulletsFor(item, cprRoll) {
-  if (!item?.getFlag) return null;
-  const read = (key) => parseCount(item.getFlag(FLAG_SCOPE, key));
-  switch (rollKind(cprRoll)) {
-    case "autofire":
-    case "suppressive":
-      return read(FLAG.autofire);
-    default: {
-      const charged = !!item.getFlag(FLAG_SCOPE, "isTechWeapon") && !!item.getFlag(FLAG_SCOPE, "isCharged");
-      return (charged ? read(FLAG.charged) : null) ?? read(FLAG.single);
-    }
-  }
+const WRAP_MARK = "__sanctumBullets";
+
+// Every wrap remembers the CPR function it wraps. If a wrap is ever applied on top of another wrap
+// (marker lost, double install), the inner wraps are skipped so CPR's own function is called exactly once.
+function unwrap(fn) {
+  while (fn && fn[WRAP_MARK] && typeof fn.__sanctumOriginal === "function") fn = fn.__sanctumOriginal;
+  return fn;
 }
 
 function patchItem(item, log) {
-  if (item?.type !== "weapon" || typeof item.bulletConsumption !== "function" || item.bulletConsumption.__sanctumBullets) return;
-  const orig = item.bulletConsumption;
+  if (item?.type !== "weapon" || typeof item.bulletConsumption !== "function" || item.bulletConsumption[WRAP_MARK]) return;
+  const orig = unwrap(item.bulletConsumption);
   const wrapped = function sanctumBulletConsumption(cprRoll, ...rest) {
+    const base = orig.call(this, cprRoll, ...rest);
     try {
-      const n = bulletsFor(item, cprRoll);
-      if (n !== null) return n;
+      return roundsFor(this, base);
     } catch (e) {
       log.warn?.("Sanctum Rounds Per Shot | using CPR's amount", e);
+      return base;
     }
-    return orig.call(this, cprRoll, ...rest);
   };
-  wrapped.__sanctumBullets = true;
+  Object.defineProperty(wrapped, WRAP_MARK, { value: true });
+  Object.defineProperty(wrapped, "__sanctumOriginal", { value: orig });
   item.bulletConsumption = wrapped;
 }
 
@@ -77,13 +75,17 @@ function patchItem(item, log) {
 export function install({ itemProto, existingItems = [], log = console }) {
   const origLoad = itemProto.loadMixins;
   if (typeof origLoad !== "function") throw new Error("CPRItem.loadMixins not found");
-  itemProto.loadMixins = function sanctumLoadMixins(...args) {
-    const result = origLoad.apply(this, args);
-    try { patchItem(this, log); } catch (e) { log.warn?.("Sanctum Rounds Per Shot | patch failed", e); }
-    return result;
-  };
+  if (!origLoad[WRAP_MARK]) {
+    const wrappedLoad = function sanctumLoadMixins(...args) {
+      const result = origLoad.apply(this, args);
+      try { patchItem(this, log); } catch (e) { log.warn?.("Sanctum Rounds Per Shot | patch failed", e); }
+      return result;
+    };
+    Object.defineProperty(wrappedLoad, WRAP_MARK, { value: true });
+    itemProto.loadMixins = wrappedLoad;
+  }
   for (const item of existingItems) patchItem(item, log);
   return {
-    uninstall() { itemProto.loadMixins = origLoad; },
+    uninstall() { if (itemProto.loadMixins[WRAP_MARK]) itemProto.loadMixins = origLoad; },
   };
 }

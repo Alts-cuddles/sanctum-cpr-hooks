@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { install, bulletsFor, parseCount, rollKind, FLAG } from "../scripts/bulletspershot.js";
+import { install, roundsFor, parseCount, FLAG } from "../scripts/bulletspershot.js";
 
 const CPR_SRC = process.env.CPR_SRC || "/workspace/cpr-study/fvtt-cpr-core-v0.92.4/src/modules";
 function extract(src, signature) {
@@ -169,12 +169,14 @@ await test("discharge never goes below 0 (CPR's own clamp)", async () => {
   await w.dischargeItem(new CPRAttackRoll());
   assert.equal(w.system.magazine.value, 0);
 });
-await test("rollKind / bulletsFor helpers", () => {
-  assert.equal(rollKind(new CPRAutofireRoll()), "autofire");
-  assert.equal(rollKind(new CPRSuppressiveFireRoll()), "suppressive");
-  assert.equal(rollKind(new CPRDamageRoll()), "single");
-  assert.equal(rollKind(null), "single");
-  assert.equal(bulletsFor({}, new CPRAttackRoll()), null);
+await test("roundsFor helper: base 10 -> autofire flag, base 1 -> charged/single, other bases unchanged", () => {
+  const it = (flags) => ({ getFlag: (s, k) => ({ world: flags })[s]?.[k] });
+  assert.equal(roundsFor(it({ bulletsAutofire: 4 }), 10), 4);
+  assert.equal(roundsFor(it({}), 10), 10);
+  assert.equal(roundsFor(it({ bulletsSingle: 2 }), 1), 2);
+  assert.equal(roundsFor(it({ isTechWeapon: true, isCharged: true, bulletsCharged: 5, bulletsSingle: 2 }), 1), 5);
+  assert.equal(roundsFor(it({ bulletsAutofire: 4 }), 3), 3, "another module's amount is left alone");
+  assert.equal(roundsFor({}, 10), 10);
 });
 await test("uninstall restores CPR's loadMixins", () => {
   handle.uninstall();
