@@ -2,8 +2,9 @@ import { FLAG_SCOPE, logError } from "./shared.js";
 
 // ============================================
 // Sanctum - On Fire Damage (End of Turn Only)
-// Module-safe + lock-based (no duplicates)
-// Posts from the user who controls the burning token
+// The user who applied the On Fire effect owns the tick (like the Speedware
+// dodge tracker). If that user is offline, or the effect has no owner flag
+// (applied before 1.7.2), the active GM handles it.
 // Ignores backward rounds
 // ============================================
 
@@ -16,22 +17,52 @@ console.log("%cSanctum On Fire | Loading", "color: #ff6b00; font-weight: bold");
   if (globalThis.sanctumOnFireHook) {
     Hooks.off("updateCombat", globalThis.sanctumOnFireHook);
   }
+  if (globalThis.sanctumOnFireCreateHook) {
+    Hooks.off("preCreateActiveEffect", globalThis.sanctumOnFireCreateHook);
+  }
 
   globalThis.sanctumLastCombatantId = null;
   globalThis.sanctumLastRound = null;
 
-  function primaryOwnerId(actor) {
-    const owners = game.users.filter((u) =>
-      u.active && actor.testUserPermission(u, "OWNER")
-    );
-    if (!owners.length) return null;
-    const player = owners.find((u) => !u.isGM);
-    return (player || owners.sort((a, b) => a.id.localeCompare(b.id))[0]).id;
+  const FIRE_EFFECTS = {
+    "On Fire (Mild)": 2,
+    "On Fire (Strong)": 4,
+    "On Fire (Deadly)": 6
+  };
+  const OWNER_FLAG = "onFireOwnerId";
+
+  // Ticks this client already handled (same client, same end-of-turn).
+  const handledTicks = new Set();
+
+  function fireIntensity(effect) {
+    if (!effect) return null;
+    const name = String(effect.name ?? "").toLowerCase();
+    for (const key of Object.keys(FIRE_EFFECTS)) {
+      if (name === key.toLowerCase()) return key;
+    }
+    return null;
   }
 
-  function iControl(token, actor) {
-    if (canvas.tokens.controlled.some((t) => t.id === token.id)) return true;
-    return game.user.id === primaryOwnerId(actor);
+  // preCreateActiveEffect only runs on the client creating the effect, so
+  // game.user is the user applying it.
+  globalThis.sanctumOnFireCreateHook = Hooks.on("preCreateActiveEffect", (effect) => {
+    try {
+      if (!fireIntensity(effect)) return;
+      effect.updateSource({ [`flags.${FLAG_SCOPE}.${OWNER_FLAG}`]: game.user.id });
+    } catch (err) {
+      logError("On Fire owner stamp", err);
+    }
+  });
+
+  function activeGMId() {
+    return game.users?.activeGM?.id ?? null;
+  }
+
+  /** The one user who runs this tick: the applier if online, else the active GM. */
+  function tickOwnerId(effect) {
+    const applierId = effect?.getFlag?.(FLAG_SCOPE, OWNER_FLAG) ?? effect?.flags?.[FLAG_SCOPE]?.[OWNER_FLAG];
+    if (applierId && game.users?.get(applierId)?.active) return applierId;
+    return activeGMId();
   }
 
   globalThis.sanctumOnFireHook = async (combat, changed) => {
@@ -62,46 +93,31 @@ console.log("%cSanctum On Fire | Loading", "color: #ff6b00; font-weight: bold");
 
     const actor = token.actor;
 
-    if (!iControl(token, actor)) return;
-
-    const lockKey = `${combat.id}-${finishedId}-${currentRound}`;
-    const announced = foundry.utils.duplicate(combat.getFlag(FLAG_SCOPE, "onFireAnnounced") || {});
-
-    if (announced[lockKey]) return;
-
-    announced[lockKey] = game.user.id;
-    try {
-      await combat.setFlag(FLAG_SCOPE, "onFireAnnounced", announced);
-    } catch (err) {
-      // Players usually lack permission to write Combat flags; the GM path handles it.
-      console.debug("Sanctum On Fire | lock not acquired", err?.message);
-      return;
-    }
-
-    const fresh = combat.getFlag(FLAG_SCOPE, "onFireAnnounced") || {};
-    if (fresh[lockKey] !== game.user.id) return;
-
-    const FIRE_EFFECTS = {
-      "On Fire (Mild)": 2,
-      "On Fire (Strong)": 4,
-      "On Fire (Deadly)": 6
-    };
-
+    // First matching intensity, in Mild / Strong / Deadly order (as before).
     let damage = 0;
     let intensity = null;
+    let fireEffect = null;
 
     for (const [name, dmg] of Object.entries(FIRE_EFFECTS)) {
-      const hasEffect = actor.effects.some((e) =>
-        !e.disabled && e.name.toLowerCase() === name.toLowerCase()
+      const effect = actor.effects.find((e) =>
+        !e.disabled && String(e.name ?? "").toLowerCase() === name.toLowerCase()
       );
-      if (hasEffect) {
+      if (effect) {
         damage = dmg;
         intensity = name;
+        fireEffect = effect;
         break;
       }
     }
 
     if (!damage) return;
+
+    const ownerId = tickOwnerId(fireEffect);
+    if (!ownerId || ownerId !== game.user.id) return;
+
+    const tickKey = `${combat.id}-${finishedId}-${currentRound}`;
+    if (handledTicks.has(tickKey)) return;
+    handledTicks.add(tickKey);
 
     const hpPath = "system.derivedStats.hp.value";
     const currentHP = foundry.utils.getProperty(actor, hpPath) ?? 0;
@@ -146,8 +162,5 @@ console.log("%cSanctum On Fire | Loading", "color: #ff6b00; font-weight: bold");
     globalThis.sanctumLastRound = combat.round ?? 0;
   });
 
-  // (Removed a "combatEnd" hook: v12 has no such hook, and the lock flag lives
-  // on the Combat document, which is gone once combat is deleted.)
-
-  console.log("%cSanctum On Fire | Ready (controller posts, lock-protected)", "color: #ff6b00; font-weight: bold");
+  console.log("%cSanctum On Fire | Ready (applier owns the tick, active GM fallback)", "color: #ff6b00; font-weight: bold");
 })();
