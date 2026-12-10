@@ -1,4 +1,4 @@
-import { logError } from "./shared.js";
+import { logError, readD6Results } from "./shared.js";
 
 // ============ RED LACE – DRUG ITEM SCRIPT ============
 const DRUG_NAME = "Red Lace";
@@ -56,8 +56,9 @@ function normalizeName(s) {
 
 function getDamageDice(message) {
   const content = message.content || "";
-  const fromSvg = [...content.matchAll(/d6_(\d)(_preem)?\.svg/g)].map(m => Number(m[1]));
-  if (fromSvg.length) return fromSvg;
+  // CPR 0.92.4: dice images. CPR 0.93: the native roll attached to the message.
+  const fromCard = readD6Results(message, content);
+  if (fromCard.length) return fromCard;
 
   const fromHtml = [
     ...content.matchAll(/<(?:li|span)[^>]*class="[^"]*\b(?:roll\s+)?(?:die\s+)?d6\b[^"]*"[^>]*>\s*(\d+)\s*</gi),

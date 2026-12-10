@@ -70,11 +70,15 @@ function makeWorld({ order }) {
     Format: (k) => k, Localize: (k) => k, DisplayMessage: () => {}, getUserTargetedOrSelected: () => [],
   };
   const CPRDialog = { showDialog: async (d) => d };
+  // CPR 0.93 (CPR_SRC=<0.93 src/modules>): damageApplication uses cprFormPrompt({ data, ... }); same result
+  const cprFormPrompt = ({ data }) => CPRDialog.showDialog(data);
+  globalThis.foundry ??= { utils: {} };
+  foundry.utils.getProperty ??= (o, p) => p.split(".").reduce((x, k) => (x == null ? undefined : x[k]), o);
   const LOGGER = { debug() {} };
   globalThis.game = { system: { id: "cyberpunk-red-core" }, actors: { tokens: {}, find: (fn) => actorsList.find(fn) } };
 
   const CPRActorUtils = new Function(`return class CPRActorUtils { ${calcSrc} }`)();
-  const CPRChat = new Function("SystemUtils", "CPRDialog", "LOGGER", `return class CPRChat {
+  const CPRChat = new Function("SystemUtils", "CPRDialog", "LOGGER", "cprFormPrompt", `return class CPRChat {
     static RenderDamageApplicationCard(d) {
       const msg = { id: "card" + this._cards.length, content: "Headshot Damage (x2):" };
       this._cards.push({ ...d, _msg: msg });
@@ -89,7 +93,7 @@ function makeWorld({ order }) {
       return Promise.resolve(msg);
     }
     ${damageAppSrc}
-  }`)(SystemUtils, CPRDialog, LOGGER);
+  }`)(SystemUtils, CPRDialog, LOGGER, cprFormPrompt);
   CPRChat._cards = cards; CPRChat._messages = messages;
   const BaseActor = new Function("CPRChat", "CPRActorUtils", `return class StubActor { ${methods.join("\n")} }`)(CPRChat, CPRActorUtils);
 
@@ -107,7 +111,15 @@ function makeWorld({ order }) {
     get itemTypes() { const by = (t) => this.items.filter((i) => i.type === t); return { armor: by("armor"), cyberware: by("cyberware"), role: [] }; }
     async update(data) { this.updates.push(data); for (const [k, v] of Object.entries(data)) setPath(this, k, v); this.prepare(); return this; }
     async updateEmbeddedDocuments(_t, list) {
-      for (const u of list) { const it = this.items.find((i) => i.id === u._id); if (u.system && u.system !== it.system) Object.assign(it.system, u.system); }
+      for (const u of list) {
+        const it = this.items.find((i) => i.id === u._id);
+        if (u.system && u.system !== it.system) Object.assign(it.system, u.system);
+        // CPR 0.93's _ablateArmor sends flat paths ({ _id, "system.headLocation.ablation": n })
+        for (const [k, v] of Object.entries(u)) {
+          if (!k.startsWith("system.")) continue;
+          const ks = k.split("."); let o = it; ks.slice(0, -1).forEach((x) => { o = o[x] ??= {}; }); o[ks.at(-1)] = v;
+        }
+      }
       this.prepare();
     }
   }

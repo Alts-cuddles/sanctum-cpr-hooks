@@ -3,6 +3,7 @@
 // Handles normal crits AND explosive ammo crits
 // ============================================
 import {
+  chatRenderHook,
   FLAG_SCOPE, LOG_PREFIX, getElement, logError, isMessageAuthor,
   isDamageRollCard, getDamageCardTitle, resolveActor, resolveSpeakerActor,
   findWeaponsByTitle
@@ -260,7 +261,7 @@ const HOOKS = [
   ["renderItemSheetV2", (app, html) => tryInjectWeapon(app, html)],
   ["renderActorSheet", (app, html) => injectCharged(app, html)],
   ["renderActorSheetV2", (app, html) => injectCharged(app, html)],
-  ["renderChatMessage", bindDamageSourceCapture],
+  // chat render hook (renderChatMessage on V12, renderChatMessageHTML on V13): added in register()
   ["preCreateChatMessage", onPreCreateChatMessage],
   ["updateChatMessage", (message) => upgradePowerCrit(message)],
   // Delay so the explosive ammo hook can finish its update first
@@ -270,7 +271,8 @@ const HOOKS = [
 function register() {
   const prev = globalThis._sanctumTechPowerHooks;
   if (prev) for (const [name, id] of prev) Hooks.off(name, id);
-  globalThis._sanctumTechPowerHooks = HOOKS.map(([name, fn]) => [name, Hooks.on(name, fn)]);
+  const hooks = [...HOOKS, [chatRenderHook(), bindDamageSourceCapture]];
+  globalThis._sanctumTechPowerHooks = hooks.map(([name, fn]) => [name, Hooks.on(name, fn)]);
 
   const ActorClass = CONFIG.Actor.documentClass;
   const proto = ActorClass?.prototype;

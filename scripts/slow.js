@@ -1,4 +1,4 @@
-import { FLAG_SCOPE, logError } from "./shared.js";
+import { FLAG_SCOPE, logError, chatRenderHook } from "./shared.js";
 
 // ============================================
 // Sanctum - MOVE Restriction / Slowdown Toggle
@@ -76,7 +76,7 @@ console.log("%cSanctum MOVE Toggle | Loading", "color: #42d3ea; font-weight: bol
     $(context).find(".custom-apply-slow").off("click.sanctumSlow").on("click.sanctumSlow", handleToggle);
   }
 
-  Hooks.on("renderChatMessage", (message, html) => bindButtons(html));
+  Hooks.on(chatRenderHook(), (message, html) => bindButtons(html)); // V12 jQuery / V13 HTMLElement, both go through $()
   Hooks.on("renderChatLog", () => bindButtons(document));
 
   const start = () => {

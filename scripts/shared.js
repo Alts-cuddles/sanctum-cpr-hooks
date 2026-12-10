@@ -112,3 +112,45 @@ export function findWeaponsByTitle(actor, title) {
   if (!actor || !key) return [];
   return actor.items.filter(i => i.type === "weapon" && normalizeName(i.name) === key);
 }
+
+// --------------------------------------------
+// Foundry V12 + V13 helpers
+// --------------------------------------------
+
+/**
+ * Chat render hook for this Foundry version. V13 renders chat messages through
+ * renderChatMessageHTML (HTMLElement) and deprecates renderChatMessage (jQuery);
+ * V12 only has renderChatMessage.
+ */
+export function chatRenderHook() {
+  // game.release is not set yet while module files load; foundry.applications.ux only exists on V13+.
+  const generation = globalThis.game?.release?.generation ?? (globalThis.foundry?.applications?.ux ? 13 : 12);
+  return generation >= 13 ? "renderChatMessageHTML" : "renderChatMessage";
+}
+
+/**
+ * A render hook's html as jQuery. V12 application hooks pass jQuery (returned as is);
+ * ApplicationV2 hooks on V13 (e.g. CPR 0.93's CPRRollDialog) pass an HTMLElement.
+ * CPR 0.93 itself wraps elements with $() the same way, so jQuery is always there with it.
+ */
+export function toJQuery(html) {
+  if (typeof HTMLElement !== "undefined" && html instanceof HTMLElement) return globalThis.$(html);
+  return html;
+}
+
+/**
+ * The d6 faces of a CPR damage card.
+ * CPR 0.92.4 draws one image per die (icons/dice/.../d6_N.svg) and attaches no roll.
+ * CPR 0.93 shows Foundry's own dice and attaches the native roll to the message
+ * (message.rolls), so the faces are read from the roll's first d6 term.
+ * Returns [] when neither is there.
+ */
+export function readD6Results(message, content = message?.content || "") {
+  const fromSvg = [...content.matchAll(/d6_(\d)(_preem)?\.svg/g)].map(m => Number(m[1]));
+  if (fromSvg.length) return fromSvg;
+  for (const roll of (message?.rolls || [])) {
+    const term = (roll?.dice || roll?.terms || []).find(t => t?.faces === 6 && Array.isArray(t.results));
+    if (term) return term.results.filter(r => r.active !== false && !r.discarded).map(r => Number(r.result));
+  }
+  return [];
+}

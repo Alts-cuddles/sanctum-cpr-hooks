@@ -2,10 +2,10 @@
   "id": "sanctum-cpr-hooks",
   "title": "Sanctum CPR Hooks",
   "description": "Ammo modifiers (High Precision, Tracer, Explosive), Machine Gun / Subcompact SMG / Machine Pistol Autofire DV, Aimed Total Mods cap, Diwako DV Display integration, Speedware Dodge Tracker (activator-owned chat), On Fire end-of-turn damage, Overheat / MOVE toggles, Red / Black / White Lace humanity, Tech Rebuild / Power Rebuild weapon flags and crit damage, AA Weapon Binder, Cyberskull (no double head-shot damage) and per-weapon rounds spent per single shot / autofire / Tech charged shot for Cyberpunk RED.",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "compatibility": {
     "minimum": "12",
-    "verified": "12.343"
+    "verified": "13"
   },
   "authors": [
     {
@@ -24,7 +24,7 @@
         "type": "system",
         "compatibility": {
           "minimum": "0.92.4",
-          "verified": "0.92.4"
+          "verified": "0.93.0"
         }
       }
     ],

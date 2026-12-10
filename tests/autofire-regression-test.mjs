@@ -59,6 +59,9 @@ const Rules = { lawyer() {} };
 const Loadable = new Function("CPRRolls", "LOGGER", "SystemUtils", `return (${loadableMixin});`)(CPRRolls, LOGGER, SystemUtils);
 const Attackable = new Function("CPRRolls", "LOGGER", "SystemUtils", "Rules", `return (${attackableMixin});`)(CPRRolls, LOGGER, SystemUtils, Rules);
 
+// CPR 0.93 (CPR_SRC=<0.93 src/modules>): setWeaponAmmo uses Foundry's Math.clamp and item.update.
+Math.clamp ??= (n, min, max) => Math.min(Math.max(n, min), max);
+
 // Base item class: prepareDerivedData -> loadMixins (CPR pattern) and confirmRoll, all verbatim from CPR.
 const makeBase = () => new Function("SystemUtils", "Attackable", "Loadable", "CPRRolls", `
   return class StubCPRItem {
@@ -77,6 +80,7 @@ const makeWeapon = (B) => class extends B {
     this.prepareDerivedData(); // Foundry prepares on construction
   }
   getFlag(s, k) { return this.flags[s]?.[k]; }
+  async update(data) { if ("system.magazine.value" in data) this.system.magazine.value = data["system.magazine.value"]; return this; }
 };
 const Weapon = makeWeapon(Base);
 const W = (f) => ({ world: f });

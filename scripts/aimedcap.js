@@ -1,4 +1,4 @@
-import { logError } from "./shared.js";
+import { logError, toJQuery } from "./shared.js";
 
 console.log("Sanctum Aimed Cap | Loading...");
 
@@ -21,7 +21,9 @@ function getSelectedFireMode(itemId) {
   return null;
 }
 
-window._aimedCapHookId = Hooks.on("renderCPRRollDialog", (app, html) => {
+window._aimedCapHookId = Hooks.on("renderCPRRollDialog", (app, rawHtml) => {
+  // V12: jQuery; V13 (CPR 0.93 CPRRollDialog is an ApplicationV2): HTMLElement
+  const html = toJQuery(rawHtml);
   if (window._aimedCapProcessed.has(app)) return;
   window._aimedCapProcessed.set(app, true);
 

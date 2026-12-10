@@ -1,3 +1,5 @@
+import { chatRenderHook } from "./shared.js";
+
 // ============================================
 // Sanctum - Overheat Toggle
 // ============================================
@@ -62,7 +64,7 @@ console.log("%cSanctum Overheat | Loading", "color: #ff9500; font-weight: bold")
       .on("click.sanctumOverheat", sanctumHandleOverheat);
   }
 
-  Hooks.on("renderChatMessage", (message, html) => sanctumBindOverheat(html));
+  Hooks.on(chatRenderHook(), (message, html) => sanctumBindOverheat(html)); // V12 jQuery / V13 HTMLElement, both go through $()
   Hooks.on("renderChatLog", () => sanctumBindOverheat(null));
 
   const start = () => {
